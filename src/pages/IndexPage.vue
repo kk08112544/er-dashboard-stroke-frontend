@@ -910,6 +910,14 @@ async function apiGet<T>(
     throw new Error(
       `backend ตอบ ${res.status} ที่ ${url} — ดู error ใน terminal ของ backend`
     );
+  // ได้ HTML แทน JSON = request ไม่ถึง backend (proxy/rewrites ผิด หรือ backend ไม่ได้รัน)
+  const ct = res.headers.get("content-type") ?? "";
+  if (!ct.includes("application/json")) {
+    throw new Error(
+      `${url} ไม่ได้ตอบเป็น JSON (ได้ ${ct || "ไม่ระบุชนิด"}) — request ไม่ถึง backend: ` +
+        `ตอน dev ตรวจ proxy ใน quasar.config / ตอน deploy ตรวจ rewrites ใน frontend/vercel.json`
+    );
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const msg = Array.isArray(body.message)
