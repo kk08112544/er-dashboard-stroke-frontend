@@ -3,8 +3,8 @@
   "outputDirectory": "dist/spa",
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://er-dashboard-stroke-backend.vercel.app/api/:path*"
+      "source": "/api/v1/:path*",
+      "destination": "https://er-dashboard-stroke-backend.vercel.app/api/v1/:path*"
     },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
