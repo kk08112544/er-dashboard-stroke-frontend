@@ -47,7 +47,7 @@
                 :class="{ 'stat-card__value--counting': card.animating }"
                 :style="{ color: card.color }"
               >
-                <template v-if="loading && !summary">—</template>
+                <template v-if="!overview">—</template>
                 <template v-else>{{ card.display }}</template>
               </span>
               <span class="stat-card__unit">{{ card.unit }}</span>
@@ -349,8 +349,14 @@
           <div class="chart-combo__pie">
             <div class="pie-heading">สัดส่วนผู้ป่วยรายเดือน</div>
             <div class="pie-body">
-              <div class="panel__canvas panel__canvas--doughnut">
+              <div
+                v-show="monthlyPieLegend.length"
+                class="panel__canvas panel__canvas--doughnut"
+              >
                 <canvas ref="monthlyPieRef"></canvas>
+              </div>
+              <div v-if="!monthlyPieLegend.length" class="hbar__empty">
+                ยังไม่มีจำนวนผู้ป่วยรายเดือนในปีงบนี้
               </div>
               <div class="html-legend" :key="'ml-' + animKey">
                 <div
@@ -972,6 +978,14 @@ interface FiscalYearItem {
   warnings: string[];
 }
 
+/** ภาพรวมทั้งหมด สำหรับการ์ดด้านบน (ไม่มีเงื่อนไขปี/เดือน) */
+interface OverviewRes {
+  fiscalYears: number[];
+  monthsWithData: number;
+  totalMonths: number;
+  indicators: IndicatorValue[];
+}
+
 interface SummaryRes extends YearInfo {
   monthsWithData: number;
   indicators: IndicatorValue[];
@@ -1190,6 +1204,8 @@ const fiscalYear = ref<number | null>(null);
 const selectedMonth = ref<number | null>(null);
 
 const summary = ref<SummaryRes | null>(null);
+/** การ์ดด้านบน — รวมทุกปีงบ ไม่ขึ้นกับตัวกรอง */
+const overview = ref<OverviewRes | null>(null);
 /** ค่าทั้งปีงบ (คอลัมน์ "รวม" ในตาราง ไม่ขึ้นกับเดือนที่เลือก) */
 const yearSummary = ref<SummaryRes | null>(null);
 const monthly = ref<MonthlyRes | null>(null);
@@ -1265,9 +1281,6 @@ const currentYear = computed(
 const percentKpis = computed(
   () => summary.value?.indicators.filter(i => i.type === "percent") ?? []
 );
-const countKpis = computed(
-  () => summary.value?.indicators.filter(i => i.type === "count") ?? []
-);
 const percentIndicators = computed(
   () => monthly.value?.indicators.filter(i => i.type === "percent") ?? []
 );
@@ -1278,10 +1291,6 @@ const selectedIndicator = computed(
 
 const targetCount = computed(
   () => summary.value?.indicators.filter(i => i.target).length ?? 0
-);
-/** ตัวชี้วัดร้อยละที่ไม่มีเป้าหมาย (เช่น เดินทางมาเอง) */
-const noTargetCount = computed(
-  () => percentKpis.value.filter(i => !i.target).length
 );
 const passCount = computed(
   () => summary.value?.indicators.filter(i => i.status === "pass").length ?? 0
@@ -1546,7 +1555,27 @@ const indSum = computed(() => {
   };
 });
 
-/* ── ตัวเลขบนการ์ด ── */
+/* ── ตัวเลขบนการ์ด (จาก overview — ไม่มีเงื่อนไขปี/เดือน) ── */
+const ovPercent = computed(
+  () => overview.value?.indicators.filter(i => i.type === "percent") ?? []
+);
+const ovCount = computed(
+  () => overview.value?.indicators.filter(i => i.type === "count") ?? []
+);
+const ovTargetCount = computed(
+  () => overview.value?.indicators.filter(i => i.target).length ?? 0
+);
+const ovNoTargetCount = computed(
+  () => ovPercent.value.filter(i => !i.target).length
+);
+const ovYearsLabel = computed(() => {
+  const ys = overview.value?.fiscalYears ?? [];
+  if (!ys.length) return "";
+  return ys.length === 1
+    ? `ปีงบ ${ys[0]}`
+    : `ปีงบ ${ys[0]}–${ys[ys.length - 1]}`;
+});
+
 const totalPatients = ref(0);
 const passNum = ref(0);
 const monthsNum = ref(0);
@@ -1556,11 +1585,11 @@ const animPass = useCountUp(passNum, { duration: 900 });
 const animMonths = useCountUp(monthsNum, { duration: 900 });
 const animCount = useCountUp(countNum, { duration: 1600 });
 
-watch(summary, s => {
-  totalPatients.value = percentKpis.value[0]?.denominator ?? 0;
-  passNum.value = s?.indicators.filter(i => i.status === "pass").length ?? 0;
-  monthsNum.value = s?.monthsWithData ?? 0;
-  countNum.value = countKpis.value[0]?.value ?? 0;
+watch(overview, o => {
+  totalPatients.value = ovPercent.value[0]?.denominator ?? 0;
+  passNum.value = o?.indicators.filter(i => i.status === "pass").length ?? 0;
+  monthsNum.value = o?.monthsWithData ?? 0;
+  countNum.value = ovCount.value[0]?.value ?? 0;
 });
 
 const summaryCards = computed(() => {
@@ -1568,12 +1597,10 @@ const summaryCards = computed(() => {
     {
       key: "patients",
       icon: "personal_injury",
-      label: selectedMonth.value
-        ? `ผู้ป่วยเดือน${THAI_MONTHS_FULL[selectedMonth.value]}`
-        : "ผู้ป่วยทั้งหมดในปีงบ",
+      label: "ผู้ป่วยทั้งหมด",
       display: animPatients.formatted.value,
       unit: "ราย",
-      hint: "",
+      hint: ovYearsLabel.value,
       color: "#4361EE",
       iconBg: "rgba(67,97,238,0.12)",
       animating: animPatients.isAnimating.value
@@ -1583,10 +1610,10 @@ const summaryCards = computed(() => {
       icon: "verified",
       label: "ตัวชี้วัดที่ผ่านเป้า",
       display: animPass.formatted.value,
-      unit: `/ ${targetCount.value} ตัวที่มีเป้า`,
-      hint: noTargetCount.value
-        ? `ทั้งหมด ${percentKpis.value.length} ตัวชี้วัด · ไม่มีเป้า ${noTargetCount.value} ตัว`
-        : `ทั้งหมด ${percentKpis.value.length} ตัวชี้วัด`,
+      unit: `/ ${ovTargetCount.value} ตัวที่มีเป้า`,
+      hint: ovNoTargetCount.value
+        ? `ทั้งหมด ${ovPercent.value.length} ตัวชี้วัด · ไม่มีเป้า ${ovNoTargetCount.value} ตัว`
+        : `ทั้งหมด ${ovPercent.value.length} ตัวชี้วัด`,
       color: "#10B981",
       iconBg: "rgba(16,185,129,0.12)",
       animating: animPass.isAnimating.value
@@ -1596,14 +1623,14 @@ const summaryCards = computed(() => {
       icon: "event_available",
       label: "เดือนที่มีข้อมูล",
       display: animMonths.formatted.value,
-      unit: `/ ${selectedMonth.value ? 1 : 12} เดือน`,
-      hint: "",
+      unit: `/ ${overview.value?.totalMonths ?? 0} เดือน`,
+      hint: ovYearsLabel.value,
       color: "#7B2FF7",
       iconBg: "rgba(123,47,247,0.12)",
       animating: animMonths.isAnimating.value
     }
   ];
-  const c = countKpis.value[0];
+  const c = ovCount.value[0];
   if (c) {
     cards.push({
       key: "count",
@@ -1611,7 +1638,7 @@ const summaryCards = computed(() => {
       label: c.name,
       display: animCount.formatted.value,
       unit: "ราย",
-      hint: "",
+      hint: ovYearsLabel.value,
       color: "#E86D3A",
       iconBg: "rgba(232,109,58,0.12)",
       animating: animCount.isAnimating.value
@@ -1718,6 +1745,11 @@ async function fetchYears(): Promise<void> {
   }
 }
 
+/** การ์ดภาพรวม — ไม่ส่งปี/เดือน (ไม่มี where) */
+async function fetchOverview(): Promise<void> {
+  overview.value = await apiGet<OverviewRes>("overview");
+}
+
 async function fetchSummary(): Promise<void> {
   summary.value = await apiGet<SummaryRes>("summary", {
     financialYear: fiscalYear.value,
@@ -1731,6 +1763,7 @@ async function fetchAll(): Promise<void> {
   errorMsg.value = null;
   try {
     if (!years.value.length) await fetchYears();
+    if (!overview.value) await fetchOverview();
     if (fiscalYear.value == null) return;
 
     const params = { financialYear: fiscalYear.value };
@@ -2578,7 +2611,7 @@ onUnmounted(() => {
   max-width: 100%;
 }
 .month-field {
-  width: 220px;
+  width: 260px;
   max-width: 100%;
 }
 
